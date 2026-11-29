@@ -367,7 +367,10 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
         display->setFont(FONT_LARGE);
         display->setTextAlignment(TEXT_ALIGN_CENTER);
 #ifdef PAIR_HOME_HINTS
-        display->drawString(x + display->getWidth() / 2, y + CLOCK_TOP + 6, timeString);
+        display->drawString(x + display->getWidth() / 2, y + CLOCK_TOP, timeString);
+        // Without a clock the radio also refuses GPS; a phone or PC connection sets both right.
+        display->setFont(FONT_SMALL_LOCAL);
+        display->drawString(x + display->getWidth() / 2, y + CLOCK_TOP + 28, u8"час: підключи телефон");
 #else
         display->drawString(x + display->getWidth() / 2, y + display->getHeight() / 2 - FONT_HEIGHT_LARGE / 2, timeString);
 #endif
@@ -446,7 +449,7 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
     display->setTextAlignment(TEXT_ALIGN_CENTER);
 #ifdef PAIR_HOME_HINTS
     char middle[24];
-    const bool gpsDoubted = gps && (gps->isPlaceRejected() || gps->isTimeRejected());
+    const bool gpsDoubted = gps && (gps->isPlaceRejected() || (gps->isTimeRejected() && hasTrustedLocalTime()));
     if (DeliveryQueue::pendingCount())
         snprintf(middle, sizeof(middle), u8"черга %u", (unsigned)DeliveryQueue::pendingCount());
     else if (gpsDoubted) // The fix contradicts what we know; places shown are the last believed ones.
