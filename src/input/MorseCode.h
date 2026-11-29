@@ -42,25 +42,26 @@ struct Shortcut {
     const char *typed; // The whole keyed message must equal this.
     const char *text;
     Action action;
+    const char *hint; // On-screen legend label; nullptr keeps the entry off the legend.
 };
 
 constexpr char ASK_LOCATION_TEXT[] = u8"Де ти?";
 constexpr char SOS_TEXT[] = u8"SOS! Потрібна допомога";
 
 constexpr Shortcut SHORTCUTS[] = {
-    {u8"Т", u8"Так", Action::TEXT},
-    {u8"Н", u8"Ні", Action::TEXT},
-    {u8"О", u8"Ок", Action::TEXT},
-    {u8"П", u8"На місці", Action::TEXT},
-    {u8"Ї", u8"Їду", Action::TEXT},
-    {u8"Ч", u8"Чекаю", Action::TEXT},
-    {u8"З", u8"Затримуюсь", Action::TEXT},
-    {u8"А", u8"Подзвони мені", Action::TEXT},
-    {u8"Х", u8"❤️", Action::TEXT},
-    {u8"М", u8"Моє місце", Action::SHARE_LOCATION},
-    {u8"Д", ASK_LOCATION_TEXT, Action::ASK_LOCATION},
-    {"SOS", SOS_TEXT, Action::SOS},
-    {u8"СОС", SOS_TEXT, Action::SOS},
+    {u8"Т", u8"Так", Action::TEXT, u8"Так"},
+    {u8"Н", u8"Ні", Action::TEXT, u8"Ні"},
+    {u8"О", u8"Ок", Action::TEXT, u8"Ок"},
+    {u8"П", u8"На місці", Action::TEXT, u8"На місці"},
+    {u8"Ї", u8"Їду", Action::TEXT, u8"Їду"},
+    {u8"Ч", u8"Чекаю", Action::TEXT, u8"Чекаю"},
+    {u8"З", u8"Затримуюсь", Action::TEXT, u8"Затримуюсь"},
+    {u8"А", u8"Подзвони мені", Action::TEXT, u8"Подзвони"},
+    {u8"Х", u8"❤️", Action::TEXT, u8"Серце"},
+    {u8"М", u8"Моє місце", Action::SHARE_LOCATION, u8"Моє місце"},
+    {u8"Д", ASK_LOCATION_TEXT, Action::ASK_LOCATION, ASK_LOCATION_TEXT},
+    {"SOS", SOS_TEXT, Action::SOS, ""},
+    {u8"СОС", SOS_TEXT, Action::SOS, nullptr},
 };
 
 inline const char *letterFor(const char *pattern)
@@ -68,6 +69,14 @@ inline const char *letterFor(const char *pattern)
     for (const auto &entry : ALPHABET)
         if (!strcmp(entry.pattern, pattern))
             return entry.text;
+    return nullptr;
+}
+
+inline const char *patternFor(const char *text)
+{
+    for (const auto &entry : ALPHABET)
+        if (!strcmp(entry.text, text))
+            return entry.pattern;
     return nullptr;
 }
 

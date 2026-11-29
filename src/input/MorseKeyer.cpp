@@ -34,10 +34,13 @@ void show(const char *message, uint32_t durationMs)
 
 void showProgress()
 {
+#if HAS_SCREEN
+    // The home screen draws the typed text above the shortcut legend.
+    if (screen && screen->showHomeNow())
+        return;
+#endif
     char banner[160];
-    const char *symbols = decoder.getSymbols();
-    snprintf(banner, sizeof(banner), u8"МОРЗЕ\n%s_\n%s", decoder.getText(),
-             symbols[0] ? symbols : decoder.lastWasUnknown() ? "?" : u8"крапки й тире");
+    snprintf(banner, sizeof(banner), u8"МОРЗЕ\n%s_%s", decoder.getText(), decoder.lastWasUnknown() ? "\n?" : "");
     show(banner, MorseCode::IDLE_EXIT_MS + MorseCode::MESSAGE_GAP_MS);
 }
 
@@ -159,6 +162,13 @@ bool active()
     if (settling && !Throttle::isWithinTimespanMs(endedMs, SETTLE_MS))
         settling = false;
     return settling;
+}
+
+bool progress(const char *&text, bool &unknown)
+{
+    text = decoder.getText();
+    unknown = decoder.lastWasUnknown();
+    return keying;
 }
 
 void edgeFromISR(bool pressed)

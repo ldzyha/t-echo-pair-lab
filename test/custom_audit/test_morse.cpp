@@ -114,10 +114,20 @@ int main()
         key(full, ".---.");
     assert(strlen(full.getText()) <= MorseCode::MAX_TEXT_BYTES && strlen(full.getText()) % 2 == 0);
 
+    // The home-screen legend has twelve slots and draws each entry's code from the alphabet.
+    size_t legendEntries = 0;
     for (const auto &shortcut : MorseCode::SHORTCUTS) {
         assert(strlen(shortcut.text) && strlen(shortcut.text) <= 187);
         assert(MorseCode::shortcutFor(shortcut.typed) == &shortcut);
+        if (!shortcut.hint)
+            continue;
+        ++legendEntries;
+        const char *pattern = MorseCode::patternFor(shortcut.typed);
+        assert(pattern && std::string(MorseCode::letterFor(pattern)) == shortcut.typed);
+        assert(typed({pattern}) == shortcut.typed);
     }
+    assert(legendEntries == 12);
+    assert(!MorseCode::patternFor(u8"СОС") && !MorseCode::shortcutFor(u8"СОС")->hint);
     assert(MorseCode::shortcutFor(u8"П")->action == MorseCode::Action::TEXT);
     assert(MorseCode::shortcutFor(u8"М")->action == MorseCode::Action::SHARE_LOCATION);
     assert(MorseCode::shortcutFor(u8"Д")->action == MorseCode::Action::ASK_LOCATION);

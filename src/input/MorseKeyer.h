@@ -8,6 +8,8 @@ void setup();
 void start();
 // True while keying and briefly afterwards; ordinary button actions are suppressed meanwhile.
 bool active();
+// For the home screen: true while keying, with the text typed so far and whether the last group was unknown.
+bool progress(const char *&text, bool &unknown);
 // Called from the button interrupt with the debounced-later raw level.
 void edgeFromISR(bool pressed);
 } // namespace MorseKeyer

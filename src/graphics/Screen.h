@@ -309,6 +309,10 @@ class Screen : public concurrency::OSThread
 
     void showSimpleBanner(const char *message, uint32_t durationMs = 0);
     void showOverlayBanner(BannerOverlayOptions);
+#if defined(TTGO_T_ECHO_PLUS)
+    // Brings up the home (clock) frame and redraws it now; false when that frame is unavailable.
+    bool showHomeNow();
+#endif
 
     void showNodePicker(const char *message, uint32_t durationMs, std::function<void(uint32_t)> bannerCallback);
     void showNumberPicker(const char *message, uint32_t durationMs, uint8_t digits, std::function<void(uint32_t)> bannerCallback);

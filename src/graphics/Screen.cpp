@@ -209,6 +209,21 @@ void Screen::showSimpleBanner(const char *message, uint32_t durationMs)
     showOverlayBanner(options);
 }
 
+#if defined(TTGO_T_ECHO_PLUS)
+bool Screen::showHomeNow()
+{
+    const uint8_t home = framesetInfo.positions.clock;
+    if (!showingNormalScreen || home == 255)
+        return false;
+    EINK_ADD_FRAMEFLAG(dispdev, DEMAND_FAST);
+    if (ui->getUiState()->currentFrame != home)
+        ui->switchToFrame(home);
+    setOn(true);
+    setFastFramerate();
+    return true;
+}
+#endif
+
 // Called to trigger a banner with custom message and duration
 void Screen::showOverlayBanner(BannerOverlayOptions banner_overlay_options)
 {

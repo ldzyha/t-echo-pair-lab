@@ -16,6 +16,11 @@
 #endif
 #if defined(TTGO_T_ECHO_PLUS) && !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
 #include "modules/Telemetry/EnvironmentTelemetry.h"
+#elif defined(TTGO_T_ECHO_PLUS)
+#define PAIR_HOME_HINTS 1
+#include "input/MorseCode.h"
+#include "input/MorseKeyer.h"
+#include <algorithm>
 #endif
 
 #if !MESHTASTIC_EXCLUDE_BLUETOOTH
@@ -147,6 +152,114 @@ void drawVerticalSegment(OLEDDisplay *display, int x, int y, int width, int heig
     display->fillTriangle(x, y + width, x + height - 1, y + width, x + halfHeight, y + width + halfHeight);
 }
 
+#ifdef PAIR_HOME_HINTS
+namespace
+{
+constexpr int16_t CLOCK_TOP = 45, PEER_LINE_TOP = 87, LEGEND_TOP = 108, LEGEND_ROW = 13, LEGEND_ROWS = 6;
+constexpr int16_t CODE_LEFT = 12, DOT_WIDTH = 3, DASH_WIDTH = 7, MARK_HEIGHT = 3, MARK_GAP = 2;
+
+int16_t textWidth(OLEDDisplay *display, const char *text)
+{
+    return display->getStringWidth(text, strlen(text), true);
+}
+
+int16_t codeWidth(const char *pattern)
+{
+    int16_t width = 0;
+    for (; *pattern; ++pattern)
+        width += (*pattern == '.' ? DOT_WIDTH : DASH_WIDTH) + MARK_GAP;
+    return width ? width - MARK_GAP : 0;
+}
+
+void drawCode(OLEDDisplay *display, int16_t x, int16_t y, const char *pattern)
+{
+    for (; *pattern; ++pattern) {
+        const int16_t width = *pattern == '.' ? DOT_WIDTH : DASH_WIDTH;
+        display->fillRect(x, y, width, MARK_HEIGHT);
+        x += width + MARK_GAP;
+    }
+}
+
+const char *legendPattern(const MorseCode::Shortcut &shortcut)
+{
+    return shortcut.hint ? MorseCode::patternFor(shortcut.typed) : nullptr;
+}
+
+// Every shortcut with its code and result, so nothing has to be memorised.
+void drawShortcutLegend(OLEDDisplay *display, int16_t x, int16_t y)
+{
+    const int16_t column = display->getWidth() / 2;
+    display->drawHorizontalLine(x, y + LEGEND_TOP - 3, display->getWidth());
+    display->drawVerticalLine(x + column - 1, y + LEGEND_TOP, LEGEND_ROWS * LEGEND_ROW - 1);
+    display->setFont(FONT_SMALL_LOCAL);
+    display->setTextAlignment(TEXT_ALIGN_LEFT);
+    // Labels line up after the longest code of their column.
+    int16_t labelLeft[2] = {0, 0};
+    uint8_t slot = 0;
+    for (const auto &shortcut : MorseCode::SHORTCUTS) {
+        const char *pattern = legendPattern(shortcut);
+        if (!pattern || slot >= 2 * LEGEND_ROWS)
+            continue;
+        int16_t &left = labelLeft[slot++ / LEGEND_ROWS];
+        if (shortcut.hint[0])
+            left = std::max<int16_t>(left, CODE_LEFT + codeWidth(pattern) + 4);
+    }
+    slot = 0;
+    for (const auto &shortcut : MorseCode::SHORTCUTS) {
+        const char *pattern = legendPattern(shortcut);
+        if (!pattern || slot >= 2 * LEGEND_ROWS)
+            continue;
+        const uint8_t side = slot / LEGEND_ROWS;
+        const int16_t left = x + 2 + side * column, top = y + LEGEND_TOP + (slot % LEGEND_ROWS) * LEGEND_ROW;
+        ++slot;
+        display->drawString(left, top, shortcut.typed);
+        drawCode(display, left + std::max<int16_t>(CODE_LEFT, textWidth(display, shortcut.typed) + 3), top + 6, pattern);
+        if (shortcut.hint[0])
+            display->drawString(left + labelLeft[side], top, shortcut.hint);
+    }
+}
+
+// While keying, the clock area shows what has been typed so far.
+bool drawMorseEntry(OLEDDisplay *display, int16_t x, int16_t y)
+{
+    const char *typed = nullptr;
+    bool unknown = false;
+    if (!MorseKeyer::progress(typed, unknown))
+        return false;
+    const int16_t width = display->getWidth(), center = x + width / 2;
+    display->setTextAlignment(TEXT_ALIGN_LEFT);
+    display->setFont(FONT_SMALL);
+    display->drawString(x + 4, y + 23, u8"МОРЗЕ");
+    if (unknown) {
+        display->setFont(FONT_SMALL_LOCAL);
+        display->setTextAlignment(TEXT_ALIGN_RIGHT);
+        display->drawString(x + width - 4, y + 27, u8"знак не розпізнано");
+    }
+    char line[MorseCode::MAX_TEXT_BYTES + 2];
+    snprintf(line, sizeof(line), "%s_", typed);
+    const char *shown = line;
+    display->setFont(FONT_MEDIUM);
+    const bool large = textWidth(display, line) <= width - 8;
+    if (!large)
+        display->setFont(FONT_SMALL);
+    // A long message keeps its tail in view; step over whole UTF-8 characters.
+    while (*shown && textWidth(display, shown) > width - 8)
+        for (++shown; (static_cast<uint8_t>(*shown) & 0xc0) == 0x80; ++shown)
+            ;
+    display->setTextAlignment(TEXT_ALIGN_CENTER);
+    display->drawString(center, y + (large ? 44 : 48), shown);
+    display->setFont(FONT_SMALL_LOCAL);
+    char tip[64];
+    const unsigned sendMs = MorseCode::MESSAGE_GAP_MS, cancelMs = MorseCode::CANCEL_HOLD_MS;
+    snprintf(tip, sizeof(tip), u8"пауза %u,%u с: надіслати", sendMs / 1000, sendMs % 1000 / 100);
+    display->drawString(center, y + 75, tip);
+    snprintf(tip, sizeof(tip), u8"утримати %u,%u с: скасувати", cancelMs / 1000, cancelMs % 1000 / 100);
+    display->drawString(center, y + 88, tip);
+    return true;
+}
+} // namespace
+#endif
+
 void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int16_t x, int16_t y)
 {
     display->clear();
@@ -156,6 +269,13 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
     const char *titleStr = "";
     // === Header ===
     graphics::drawCommonHeader(display, x, y, titleStr, true, true);
+#ifdef PAIR_HOME_HINTS
+    if (drawMorseEntry(display, x, y)) {
+        drawShortcutLegend(display, x, y);
+        graphics::drawCommonFooter(display, x, y);
+        return;
+    }
+#endif
 
     uint32_t rtc_sec = getValidTime(RTCQuality::RTCQualityDevice, true); // Display local timezone
     char timeString[16];
@@ -174,7 +294,9 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
     static float segmentHeight = SEGMENT_HEIGHT * 0.75f;
 
     if (!scaleInitialized) {
-#if defined(TTGO_T_ECHO_PLUS)
+#if defined(PAIR_HOME_HINTS)
+        float screenwidth_target_ratio = 0.50f; // The lower half belongs to the shortcut legend.
+#elif defined(TTGO_T_ECHO_PLUS)
         float screenwidth_target_ratio = 0.60f; // Reserve the lower third for readable sensor values.
 #elif defined(DISPLAY_FORCE_SMALL_FONTS)
         float screenwidth_target_ratio = 0.70f; // Target 70% of display width (adjustable)
@@ -236,11 +358,18 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
     uint16_t startingHourMinuteTextX = hourMinuteTextX;
 
     uint16_t hourMinuteTextY = (display->getHeight() / 2) - (((segmentWidth * 2) + (segmentHeight * 3) + 8) / 2) + 2;
+#ifdef PAIR_HOME_HINTS
+    hourMinuteTextY = CLOCK_TOP;
+#endif
 
     if (!clockTime.valid) {
         display->setFont(FONT_LARGE);
         display->setTextAlignment(TEXT_ALIGN_CENTER);
+#ifdef PAIR_HOME_HINTS
+        display->drawString(x + display->getWidth() / 2, y + CLOCK_TOP + 6, timeString);
+#else
         display->drawString(x + display->getWidth() / 2, y + display->getHeight() / 2 - FONT_HEIGHT_LARGE / 2, timeString);
+#endif
         display->setTextAlignment(TEXT_ALIGN_LEFT);
     }
 
@@ -279,7 +408,11 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
     }
 
     if (clockTime.valid && config.display.use_12h_clock) {
+#ifdef PAIR_HOME_HINTS
+        display->drawString(startingHourMinuteTextX + timeStringWidth + 2, hourMinuteTextY + 22, isPM ? "pm" : "am");
+#else
         display->drawString(startingHourMinuteTextX + xOffset, (display->getHeight() - hourMinuteTextY) - 1, isPM ? "pm" : "am");
+#endif
     }
 
 #ifndef USE_EINK
@@ -310,7 +443,16 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
     display->setTextAlignment(TEXT_ALIGN_LEFT);
     display->drawString(x + 4, y + 23, peerLink);
     display->setTextAlignment(TEXT_ALIGN_CENTER);
+#ifdef PAIR_HOME_HINTS
+    char middle[24];
+    if (DeliveryQueue::pendingCount())
+        snprintf(middle, sizeof(middle), u8"черга %u", (unsigned)DeliveryQueue::pendingCount());
+    else
+        snprintf(middle, sizeof(middle), "%s", owner.short_name);
+    display->drawString(x + display->getWidth() / 2, y + 23, middle);
+#else
     display->drawString(x + display->getWidth() / 2, y + 23, owner.short_name);
+#endif
     char newMessages[16];
     snprintf(newMessages, sizeof(newMessages), "MSG:%u", MessageRenderer::getNewMessageCount());
     display->setTextAlignment(TEXT_ALIGN_RIGHT);
@@ -351,33 +493,27 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
         snprintf(conditions, sizeof(conditions), "No valid sample");
     display->drawString(x + display->getWidth() / 2, y + display->getHeight() - 37, conditions);
 
-#elif defined(TTGO_T_ECHO_PLUS)
-    // Without sensors the home screen answers the two questions that matter: where and how fresh.
-    char summary[48], detail[20];
+#elif defined(PAIR_HOME_HINTS)
+    // One line says where the partner is and how fresh that is; the rest is the legend.
+    char summary[64];
     const auto place = PeerRenderer::peerPlace();
     const char *peerName = peer && peer->has_user ? peer->user.short_name : "?";
+    if (place.known) {
+        char distance[20], age[16];
+        PeerRenderer::formatDistance(distance, sizeof(distance), place);
+        PeerRenderer::formatAge(age, sizeof(age), place.reportAge);
+        snprintf(summary, sizeof(summary), u8"%s %s · %s · %s", peerName, distance, PeerRenderer::compassName(place.bearing),
+                 age);
+    } else {
+        snprintf(summary, sizeof(summary), u8"%s · місце невідоме", peerName);
+    }
     display->setTextAlignment(TEXT_ALIGN_CENTER);
-    display->setFont(FONT_MEDIUM);
-    if (place.known) {
-        PeerRenderer::formatDistance(detail, sizeof(detail), place);
-        snprintf(summary, sizeof(summary), "%s %s", peerName, detail);
-    } else {
-        snprintf(summary, sizeof(summary), "%s", peerName);
-    }
-    display->drawString(x + display->getWidth() / 2, y + 45, summary);
-    if (place.known) {
-        PeerRenderer::formatAge(detail, sizeof(detail), place.reportAge);
-        snprintf(summary, sizeof(summary), u8"%s · %s", PeerRenderer::compassName(place.bearing), detail);
-    } else {
-        snprintf(summary, sizeof(summary), u8"місце невідоме");
-    }
-    display->drawString(x + display->getWidth() / 2, y + display->getHeight() - 68, summary);
     display->setFont(FONT_SMALL);
-    if (DeliveryQueue::pendingCount())
-        snprintf(summary, sizeof(summary), u8"У черзі: %u", (unsigned)DeliveryQueue::pendingCount());
-    else
-        snprintf(summary, sizeof(summary), u8"2 кліки — Морзе");
-    display->drawString(x + display->getWidth() / 2, y + display->getHeight() - 37, summary);
+    const bool roomy = textWidth(display, summary) <= display->getWidth() - 8;
+    if (!roomy)
+        display->setFont(FONT_SMALL_LOCAL);
+    display->drawString(x + display->getWidth() / 2, y + PEER_LINE_TOP + (roomy ? 0 : 4), summary);
+    drawShortcutLegend(display, x, y);
 #endif
     graphics::drawCommonFooter(display, x, y);
 }
