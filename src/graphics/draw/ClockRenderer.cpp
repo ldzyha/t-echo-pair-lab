@@ -18,6 +18,7 @@
 #include "modules/Telemetry/EnvironmentTelemetry.h"
 #elif defined(TTGO_T_ECHO_PLUS)
 #define PAIR_HOME_HINTS 1
+#include "GPS.h"
 #include "input/MorseCode.h"
 #include "input/MorseKeyer.h"
 #include <algorithm>
@@ -445,11 +446,18 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
     display->setTextAlignment(TEXT_ALIGN_CENTER);
 #ifdef PAIR_HOME_HINTS
     char middle[24];
+    const bool gpsDoubted = gps && (gps->isPlaceRejected() || gps->isTimeRejected());
     if (DeliveryQueue::pendingCount())
         snprintf(middle, sizeof(middle), u8"черга %u", (unsigned)DeliveryQueue::pendingCount());
+    else if (gpsDoubted) // The fix contradicts what we know; places shown are the last believed ones.
+        snprintf(middle, sizeof(middle), u8"GPS хибний");
     else
         snprintf(middle, sizeof(middle), "%s", owner.short_name);
-    display->drawString(x + display->getWidth() / 2, y + 23, middle);
+    const bool narrow = textWidth(display, middle) <= 76;
+    if (!narrow)
+        display->setFont(FONT_SMALL_LOCAL);
+    display->drawString(x + display->getWidth() / 2, y + (narrow ? 23 : 27), middle);
+    display->setFont(FONT_SMALL);
 #else
     display->drawString(x + display->getWidth() / 2, y + 23, owner.short_name);
 #endif

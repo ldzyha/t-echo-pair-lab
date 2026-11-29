@@ -31,6 +31,8 @@ class TrustedTimeAnchor
         return difference >= -static_cast<int64_t>(GPS_TOLERANCE_SECONDS) && difference <= GPS_TOLERANCE_SECONDS;
     }
 
+    bool isValid() const { return valid; }
+
   private:
     uint32_t epochSeconds = 0;
     uint32_t previousMs = 0;

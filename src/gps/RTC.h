@@ -56,6 +56,8 @@ RTCSetResult readFromRTC();
 
 void applyConfiguredTimezone();
 bool isGPSTimeAcceptable(uint32_t epochSeconds);
+/// True once a local client or the commissioned hardware RTC vouches for the clock.
+bool hasTrustedLocalTime();
 RTCSetResult setRTCFromLocalClient(uint32_t epochSeconds);
 
 #ifdef PIO_UNIT_TESTING

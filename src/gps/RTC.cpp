@@ -130,6 +130,15 @@ bool isGPSTimeAcceptable(uint32_t epochSeconds)
 #endif
 }
 
+bool hasTrustedLocalTime()
+{
+#if defined(TTGO_T_ECHO_PLUS)
+    return !needsTrustedLocalTime && trustedLocalTime.isValid();
+#else
+    return false;
+#endif
+}
+
 RTCSetResult setRTCFromLocalClient(uint32_t epochSeconds)
 {
     timeval tv = {};

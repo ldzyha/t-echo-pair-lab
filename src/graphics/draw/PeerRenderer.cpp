@@ -114,7 +114,8 @@ void drawPeerFrame(OLEDDisplay *display, OLEDDisplayUiState *, int16_t x, int16_
         snprintf(line, sizeof(line), u8"%s · місце %s", compassName(place.bearing), age);
     } else {
         snprintf(line, sizeof(line), "%s",
-                 gps && gps->isTimeRejected() ? u8"Час GPS хибний"
+                 gps && gps->isTimeRejected()    ? u8"Час GPS хибний"
+                 : gps && gps->isPlaceRejected() ? u8"GPS: хибне місце"
                  : nodeDB->hasValidPosition(peer) ? u8"Свого місця ще немає"
                                                   : u8"Місце пари невідоме");
     }

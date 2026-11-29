@@ -4,6 +4,7 @@
 
 #include <memory>
 
+#include "GPSPlausibility.h"
 #include "GPSStatus.h"
 #include "GpioLogic.h"
 #include "Observer.h"
@@ -108,6 +109,9 @@ class GPS : private concurrency::OSThread
     virtual bool hasLock();
 #if defined(TTGO_T_ECHO_PLUS)
     bool isTimeRejected() const { return timeRejected; }
+    bool isPlaceRejected() const { return placeRejected; }
+    // After the stored position was removed on purpose, the next fix is taken as it comes.
+    void forgetPlaceReference();
 #endif
 
     /// Returns true if there's valid data flow with the chip.
@@ -191,8 +195,14 @@ class GPS : private concurrency::OSThread
     bool hasReceiverLock();
 #if defined(TTGO_T_ECHO_PLUS)
     bool timeRejected = false;
+    bool placeRejected = false;
+    bool placeSeeded = false;
+    uint32_t placeCreditFixTime = 0; // Fix time of the stored reference, until a trusted clock can credit power-off time.
+    GPSPlausibility::JumpFilter placeFilter;
     uint32_t lastValidFixMsec = 0;
-    void invalidateFix(bool badTime);
+    void invalidateFix(bool badTime, bool badPlace = false);
+    void refreshPlaceReference();
+    bool canTakeTime();
 #endif
 
     bool shouldPublish = false; // If we've changed GPS state, this will force a publish the next loop()

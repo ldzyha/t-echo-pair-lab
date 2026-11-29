@@ -442,6 +442,10 @@ bool AdminModule::handleReceivedProtobuf(const meshtastic_MeshPacket &mp, meshta
     case meshtastic_AdminMessage_remove_fixed_position_tag: {
         LOG_INFO("Client received remove_fixed_position command");
         nodeDB->clearLocalPosition();
+#if defined(TTGO_T_ECHO_PLUS) && !MESHTASTIC_EXCLUDE_GPS
+        if (gps)
+            gps->forgetPlaceReference();
+#endif
         config.position.fixed_position = false;
         saveChanges(SEGMENT_NODEDATABASE | SEGMENT_CONFIG, false);
         break;

@@ -1089,16 +1089,54 @@ void GPS::publishUpdate()
 }
 
 #if defined(TTGO_T_ECHO_PLUS)
-void GPS::invalidateFix(bool badTime)
+void GPS::invalidateFix(bool badTime, bool badPlace)
 {
     if (badTime && !timeRejected)
         LOG_WARN("GPS date conflicts with trusted local time; discard fix");
-    if (hasValidLocation || timeRejected != badTime)
+    if (badPlace && !placeRejected)
+        LOG_WARN("GPS place cannot be reached from the last accepted one; discard fix");
+    if (hasValidLocation || timeRejected != badTime || placeRejected != badPlace)
         shouldPublish = true;
     timeRejected = badTime;
+    placeRejected = badPlace;
     hasValidLocation = false;
     fixQual = 0;
     p = meshtastic_Position_init_default;
+}
+
+// Seeds the jump filter with the place stored before this boot.
+void GPS::refreshPlaceReference()
+{
+    if (!placeSeeded && nodeDB) {
+        placeSeeded = true;
+        const auto *self = nodeDB->getMeshNode(nodeDB->getNodeNum());
+        if (self && nodeDB->hasValidPosition(self)) {
+            placeFilter.setReference(self->position.latitude_i, self->position.longitude_i, millis());
+            placeCreditFixTime = self->position.time;
+        }
+    }
+    if (placeCreditFixTime && hasTrustedLocalTime()) {
+        const uint32_t now = getValidTime(RTCQualityDevice);
+        if (now > placeCreditFixTime)
+            placeFilter.allowElapsed(now - placeCreditFixTime, millis());
+        placeCreditFixTime = 0;
+    }
+}
+
+void GPS::forgetPlaceReference()
+{
+    placeSeeded = true;
+    placeCreditFixTime = 0;
+    placeFilter.clear();
+    placeRejected = false;
+}
+
+// Without a trusted clock, GPS time is believed only together with a place we accepted.
+bool GPS::canTakeTime()
+{
+    if (hasTrustedLocalTime() || !placeFilter.hasReference())
+        return true;
+    return hasValidLocation && !placeRejected && Throttle::isWithinTimespanMs(lastValidFixMsec, GPS_SOL_EXPIRY_MS);
 }
 #endif
 
@@ -1172,7 +1210,12 @@ int32_t GPS::runOnce()
         uint32_t updateInterval = Default::getConfiguredOrDefaultMs(config.position.gps_update_interval);
 
         // 1. Got a time for the first time this cycle
+#if defined(TTGO_T_ECHO_PLUS)
+        refreshPlaceReference();
+        if (!gotTime && canTakeTime() && lookForTime()) {
+#else
         if (!gotTime && lookForTime()) { // Note: we count on this && short-circuiting and not resetting the RTC time
+#endif
             gotTime = true;
         }
 
@@ -1182,6 +1225,9 @@ int32_t GPS::runOnce()
 #if defined(TTGO_T_ECHO_PLUS)
             lastValidFixMsec = millis();
             timeRejected = false;
+            placeRejected = false;
+            placeFilter.setReference(p.latitude_i, p.longitude_i, lastValidFixMsec);
+            placeCreditFixTime = 0;
 #endif
 #ifdef GPS_DEBUG
             if (!hasValidLocation) { // declare that we have location ASAP
@@ -1800,6 +1846,11 @@ bool GPS::lookForLocation()
     candidateTime.tm_year = reader.date.year() - 1900;
     if (!isGPSTimeAcceptable(gm_mktime(&candidateTime))) {
         invalidateFix(true);
+        return false;
+    }
+
+    if (!config.position.fixed_position && !placeFilter.accepts(toDegInt(loc.lat), toDegInt(loc.lng), millis())) {
+        invalidateFix(false, true);
         return false;
     }
 #endif

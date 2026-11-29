@@ -1,4 +1,5 @@
 #include "gps/GPSFixValidity.h"
+#include "gps/GPSPlausibility.h"
 #include <cassert>
 #include <cstdint>
 #include <iostream>
@@ -51,5 +52,50 @@ int main()
     const uint32_t last = UINT32_MAX - 9999;
     assert(!expiredAlwaysOn(false, 8, true, 19999, last));
     assert(expiredAlwaysOn(false, 8, true, 20000, last));
-    std::cout << "GPS fix validity: calendar, operating modes, expiry and rollover passed\n";
+    // Jump filter: Agronomichne (Vinnytsia district) as home, 1e-7 degrees.
+    using GPSPlausibility::JumpFilter;
+    const int32_t homeLat = 492024000, homeLon = 283741000;
+    const int32_t limaLat = -120417720, limaLon = -770584848;
+    const double degree = GPSPlausibility::distanceMeters(0, 0, 10000000, 0);
+    assert(degree > 111000 && degree < 111400);
+    const double toLima = GPSPlausibility::distanceMeters(homeLat, homeLon, limaLat, limaLon);
+    assert(toLima > 11500000 && toLima < 12500000);
+    assert(GPSPlausibility::distanceMeters(homeLat, homeLon, homeLat, homeLon) == 0);
+
+    JumpFilter filter;
+    assert(!filter.hasReference() && filter.accepts(limaLat, limaLon, 0)); // nothing to compare with yet
+    filter.setReference(homeLat, homeLon, 1000);
+    assert(filter.accepts(homeLat + 3000, homeLon - 3000, 2000)); // ordinary wander
+    assert(filter.accepts(homeLat + 400000, homeLon, 2000));      // 4.4 km: inside the free radius
+    assert(!filter.accepts(homeLat + 500000, homeLon, 2000));     // 5.6 km within a second
+    assert(!filter.accepts(limaLat, limaLon, 2000));
+    assert(!filter.accepts(limaLat, limaLon, 1000 + 12 * 3600 * 1000)); // far longer than an air-raid alert
+    assert(filter.accepts(limaLat, limaLon, 1000u + 60u * 3600u * 1000u));
+
+    // 100 km away: impossible after ten minutes, a train ride after half an hour.
+    const int32_t farLat = homeLat + 9000000;
+    filter.setReference(homeLat, homeLon, 0);
+    assert(!filter.accepts(farLat, homeLon, 10 * 60 * 1000));
+    assert(filter.accepts(farLat, homeLon, 30 * 60 * 1000));
+
+    // Each accepted fix becomes the new reference and restarts the clock.
+    filter.setReference(farLat, homeLon, 30 * 60 * 1000);
+    assert(!filter.accepts(homeLat, homeLon, 31 * 60 * 1000));
+
+    // Power-off time vouched for by a trusted clock counts; a smaller credit never shortens what has passed.
+    filter.setReference(homeLat, homeLon, 0);
+    assert(!filter.accepts(farLat, homeLon, 1000));
+    filter.allowElapsed(3600, 1000);
+    assert(filter.accepts(farLat, homeLon, 2000));
+    filter.allowElapsed(1, 3000);
+    assert(filter.accepts(farLat, homeLon, 4000));
+
+    // Uptime rollover between two looks must not lose or invent travel time.
+    filter.setReference(homeLat, homeLon, UINT32_MAX - 999);
+    assert(!filter.accepts(farLat, homeLon, 9000));
+    assert(filter.accepts(homeLat + 400000, homeLon, 10000));
+
+    filter.clear();
+    assert(!filter.hasReference() && filter.accepts(limaLat, limaLon, 0));
+    std::cout << "GPS fix validity: calendar, operating modes, expiry, rollover and jump filter passed\n";
 }
