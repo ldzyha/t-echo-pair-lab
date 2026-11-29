@@ -39,6 +39,7 @@ def main():
             "delivery_queue",
             "gps_fix",
             "messages",
+            "morse",
             "peer_status",
             "time",
         )

@@ -30,11 +30,12 @@ inline uint32_t targetFor(uint32_t self, uint32_t nodeA, uint32_t nodeB)
     return self == nodeA ? nodeB : self == nodeB ? nodeA : 0;
 }
 
-inline bool prepare(meshtastic_MeshPacket &packet, uint32_t self, uint32_t target, const uint8_t *key, size_t keySize,
-                    unsigned clicks = 2)
+constexpr size_t MAX_TEXT_BYTES = 187;
+
+inline bool prepareText(meshtastic_MeshPacket &packet, uint32_t self, uint32_t target, const uint8_t *key, size_t keySize,
+                        const char *text)
 {
-    const char *text = textFor(clicks);
-    if (!text)
+    if (!text || !text[0] || strlen(text) > MAX_TEXT_BYTES)
         return false;
     if (!packet.id || !self || self == UINT32_MAX || !target || target == UINT32_MAX || target == self || !key || keySize != 32)
         return false;
@@ -59,5 +60,13 @@ inline bool prepare(meshtastic_MeshPacket &packet, uint32_t self, uint32_t targe
     return true;
 }
 
+inline bool prepare(meshtastic_MeshPacket &packet, uint32_t self, uint32_t target, const uint8_t *key, size_t keySize,
+                    unsigned clicks = 2)
+{
+    return prepareText(packet, self, target, key, keySize, textFor(clicks));
+}
+
 void send(unsigned clicks = 2);
+// Sends any prepared text to the paired radio through the same PKI and delivery-queue path.
+bool sendText(const char *text);
 } // namespace QuickHeart

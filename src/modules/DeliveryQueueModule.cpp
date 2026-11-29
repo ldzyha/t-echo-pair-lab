@@ -9,6 +9,7 @@
 #include "Router.h"
 #include "SPILock.h"
 #include "SinglePortModule.h"
+#include "Throttle.h"
 #include "concurrency/LockGuard.h"
 #include "concurrency/OSThread.h"
 #include "mesh/DeliveryQueueCodec.h"
@@ -49,6 +50,15 @@ bool ready = false, healthy = false, dispatching = false;
 bool presented[INBOX_CAP] = {}, liveInbox[INBOX_CAP] = {};
 uint32_t busyId = 0;
 EventGate gate;
+// A quiet peer sends nothing to trigger a retry, so the head is also retried on a slow backoff.
+constexpr uint32_t RETRY_MS[] = {15000, 30000, 60000, 120000, 300000, 600000};
+uint32_t lastAttemptMs = 0;
+uint8_t attempts = 0;
+uint32_t retryDelayMs()
+{
+    constexpr size_t steps = sizeof(RETRY_MS) / sizeof(RETRY_MS[0]);
+    return RETRY_MS[attempts < 2 ? 0 : attempts > steps ? steps - 1 : attempts - 1];
+}
 const char *label = "Starting";
 class Module;
 Module *instance = nullptr;
@@ -302,8 +312,21 @@ bool restore()
             return true;
         }
     }
-    if (exists[0] || exists[1] || owner.public_key.size != 32)
+    if (owner.public_key.size != 32)
         return false;
+    if (exists[0] || exists[1]) {
+        // Files from another identity or pairing (for example after a factory reset) can never be
+        // delivered or matched again; keeping them would block messaging in both directions.
+        if (!peerId())
+            return false;
+        LOG_WARN("Delivery storage does not belong to this identity; starting an empty queue");
+        concurrency::LockGuard lock(spiLock);
+        FSCom.remove(paths[0]);
+        FSCom.remove(paths[1]);
+    }
+    state = State{};
+    generation = 0;
+    activeSlot = -1;
     state.self = nodeDB->getNodeNum();
     state.epoch = uint64_t(generatePacketId()) << 32 | generatePacketId();
     if (!state.epoch)
@@ -373,6 +396,9 @@ void sendFrame(const meshtastic_Data &data, uint32_t dest, uint8_t channel, cons
     if (outgoing) {
         busyId = p->id;
         label = "Await receipt";
+        lastAttemptMs = millis();
+        if (attempts < UINT8_MAX)
+            ++attempts;
     }
     Frame frame;
     if (decode(data.payload.bytes, data.payload.size, frame))
@@ -465,6 +491,7 @@ void processReceived(const meshtastic_MeshPacket &p)
             return;
         }
         busyId = 0;
+        attempts = 0;
         LOG_INFO("Delivery receipt confirmed orig=%08x pending=%u", f.originalId, unsigned(state.outCount));
         label = state.outCount ? "Queued" : "Delivered";
         dispatching = true;
@@ -490,11 +517,13 @@ void processReceived(const meshtastic_MeshPacket &p)
     backupState = state;
     if (seenIndex == state.seenCount) {
         if (state.seenCount == SEEN_CAP) {
-            state = backupState;
-            label = "Dedupe full";
-            return;
+            // Forget the oldest sender epoch instead of refusing every later message.
+            for (size_t i = 1; i < SEEN_CAP; ++i)
+                state.seen[i - 1] = state.seen[i];
+            seenIndex = SEEN_CAP - 1;
+        } else {
+            ++state.seenCount;
         }
-        ++state.seenCount;
     }
     state.seen[seenIndex] = Seen{p.from, f.epoch, f.sequence};
     state.inbox[0] = p;
@@ -654,11 +683,21 @@ void tryHead()
 {
     if (busyId && !router->isTransmittingOrQueued(nodeDB->getNodeNum(), busyId))
         busyId = 0;
-    if (!healthy || !state.outCount || !gate.consume(busyId != 0))
+    if (!healthy || !state.outCount) {
+        attempts = 0;
+        return;
+    }
+    if (!busyId && !Throttle::isWithinTimespanMs(lastAttemptMs, retryDelayMs()))
+        gate.initial();
+    if (!gate.consume(busyId != 0))
         return;
     const auto &head = state.out[0];
     const auto *peer = nodeDB->getMeshNode(head.packet.to);
     if (!peer || peer->user.public_key.size != 32 || memcmp(peer->user.public_key.bytes, head.packet.public_key.bytes, 32)) {
+        // Back off the same way, so a key that needs repair is reported at most every ten minutes.
+        lastAttemptMs = millis();
+        if (attempts < UINT8_MAX)
+            ++attempts;
         label = "Peer key changed";
         notifyFailure(head.packet.id, head.packet.channel, meshtastic_Routing_Error_PKI_FAILED, "queued peer key changed");
         return;
@@ -736,7 +775,17 @@ class Module : public SinglePortModule, private concurrency::OSThread
             presentInbox();
         }
         tryHead();
-        return INT32_MAX;
+        {
+            // A reply submitted while this run was delivering a text would otherwise sleep with it:
+            // the interval returned here replaces the one set by wake().
+            concurrency::LockGuard lock(&jobLock);
+            if (jobCount)
+                return 1;
+        }
+        if (!healthy || !state.outCount || busyId)
+            return INT32_MAX; // Radio completion or a new job wakes this thread.
+        const uint32_t waited = millis() - lastAttemptMs, delay = retryDelayMs();
+        return waited >= delay ? 1000 : delay - waited;
     }
 };
 } // namespace

@@ -1,9 +1,11 @@
 # Non-secret example. make_pair_profiles.py adds a newly generated shared private channel.
 owner: Radio A
 owner_short: A
+canned_messages: Так|Ні|Ок|На місці|Їду|Чекаю|Затримуюсь|Де ти?|Подзвони мені
 config:
   device:
     role: CLIENT
+    rebroadcastMode: LOCAL_ONLY
     tzdef: EET-2EEST,M3.5.0/3,M10.5.0/4
     buzzerMode: DISABLED
   display:
@@ -21,25 +23,28 @@ config:
     hopLimit: 3
     txEnabled: true
     ignoreMqtt: true
+    sx126xRxBoostedGain: true
   position:
     gpsMode: ENABLED
     fixedPosition: false
-    gpsUpdateInterval: 8
-    positionBroadcastSecs: 15
-    positionBroadcastSmartEnabled: false
-    positionFlags: 811
+    gpsUpdateInterval: 30
+    positionBroadcastSecs: 900
+    positionBroadcastSmartEnabled: true
+    broadcastSmartMinimumDistance: 50
+    broadcastSmartMinimumIntervalSecs: 60
+    positionFlags: 768
 module_config:
   mqtt:
     enabled: false
   telemetry:
-    environmentMeasurementEnabled: true
-    environmentScreenEnabled: true
-    environmentUpdateInterval: 60
+    environmentMeasurementEnabled: false
+    environmentScreenEnabled: false
     deviceTelemetryEnabled: true
-    deviceUpdateInterval: 60
+    deviceUpdateInterval: 1800
   externalNotification:
     enabled: true
     alertMessage: false
     alertMessageBuzzer: false
     alertMessageVibra: true
-    outputMs: 500
+    outputMs: 1500
+    nagTimeout: 0

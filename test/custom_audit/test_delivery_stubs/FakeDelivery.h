@@ -26,6 +26,14 @@ template <typename... T> void fakeLog(const char *format, T... args)
     snprintf(text, sizeof(text), format, args...);
     trace.emplace_back(text);
 }
+extern uint32_t fakeMillis;
+inline uint32_t millis()
+{
+    return fakeMillis;
+}
+struct Throttle {
+    static bool isWithinTimespanMs(uint32_t lastMs, uint32_t intervalMs) { return uint32_t(millis() - lastMs) < intervalMs; }
+};
 #define LOG_INFO(...) fakeLog(__VA_ARGS__)
 #define LOG_WARN(...) fakeLog(__VA_ARGS__)
 struct FakeConfig {

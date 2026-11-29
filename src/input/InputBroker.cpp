@@ -5,6 +5,7 @@
 #include "input/HapticFeedback.h"
 #include "modules/ExternalNotificationModule.h"
 #if defined(TTGO_T_ECHO_PLUS)
+#include "input/MorseKeyer.h"
 #include "input/QuickHeart.h"
 #include "input/TouchBacklight.h"
 #endif
@@ -114,10 +115,13 @@ int InputBroker::handleInputEvent(const InputEvent *event)
     powerFSM.trigger(EVENT_INPUT);
 
 #if defined(TTGO_T_ECHO_PLUS)
+    // While a message is being keyed the user button belongs to the Morse keyer alone.
+    if (event && event->source && !strcmp(event->source, "UserButton") && MorseKeyer::active())
+        return 0;
     if (event && event->inputEvent == INPUT_BROKER_SEND_HEART) {
         if (externalNotificationModule && moduleConfig.external_notification.enabled && externalNotificationModule->nagging())
             externalNotificationModule->stopNow();
-        QuickHeart::send(event->kbchar ? event->kbchar : 2);
+        MorseKeyer::start();
         return 0;
     }
 #endif
@@ -221,6 +225,7 @@ void InputBroker::Init()
 #ifdef BUTTON_PIN_TOUCH
 #if defined(TTGO_T_ECHO_PLUS)
     new TouchBacklight();
+    MorseKeyer::setup();
 #else
     TouchButtonThread = new ButtonThread("BackButton");
     ButtonConfig touchConfig;
@@ -335,6 +340,10 @@ void InputBroker::Init()
         userConfig.activePullup = BUTTON_ACTIVE_PULLUP;
         userConfig.pullupSense = pullup_sense;
         userConfig.intRoutine = []() {
+#if defined(TTGO_T_ECHO_PLUS)
+            // Timestamp edges here: an e-ink refresh can stall the main loop for longer than a dot.
+            MorseKeyer::edgeFromISR(digitalRead(PIN_BUTTON1) == LOW);
+#endif
             UserButtonThread->userButton.tick();
             UserButtonThread->setIntervalFromNow(0);
             runASAP = true;

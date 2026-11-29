@@ -2,6 +2,7 @@
 #include "input/QuickHeart.h"
 #include "mesh/DeliveryQueueCodec.h"
 std::vector<std::string> trace;
+uint32_t fakeMillis = 0;
 FakeConfig config;
 meshtastic_User owner = meshtastic_User_init_default;
 FakeFS fakeFS;
@@ -68,6 +69,8 @@ void RoutingModule::sendAckNak(meshtastic_Routing_Error, uint32_t, uint32_t, uin
 {
     trace.push_back("client:failure");
 }
+meshtastic_MeshPacket message(uint32_t id, const char *text);
+uint32_t replyOnDelivery = 0; // Mimics the automatic location reply sent from inside a delivery.
 namespace DeliveryQueue
 {
 void deliverToClient(const meshtastic_MeshPacket &p)
@@ -75,6 +78,11 @@ void deliverToClient(const meshtastic_MeshPacket &p)
     assert(concurrency::spiDepth == 0);
     delivered.push_back(p);
     trace.push_back("client:text");
+    if (replyOnDelivery) {
+        const uint32_t id = replyOnDelivery;
+        replyOnDelivery = 0;
+        assert(submit(message(id, "automatic reply")));
+    }
 }
 void confirmToClient(const meshtastic_MeshPacket &, uint32_t id)
 {
@@ -102,6 +110,8 @@ void restart(bool keepDisk)
     dispatching = false;
     busyId = 0;
     gate = {};
+    attempts = 0;
+    lastAttemptMs = fakeMillis = 0;
     memset(presented, 0, sizeof(presented));
     memset(liveInbox, 0, sizeof(liveInbox));
     jobs = {};
@@ -472,6 +482,84 @@ void testLegacyInboxMigration()
     assert(state.outCount == CAP && state.inboxCount == 1);
 }
 
+void testTimerRetry()
+{
+    using namespace DeliveryQueue;
+    restart(false);
+    assert(submit(message(301, "quiet peer")));
+    harness.runOnce();
+    assert(transmissions.size() == 1);
+    completeRadio();
+    fakeMillis = RETRY_MS[0] - 1;
+    harness.runOnce();
+    assert(transmissions.size() == 1);
+    fakeMillis = RETRY_MS[0];
+    harness.runOnce();
+    assert(transmissions.size() == 2 && frameOf(transmissions.back()).originalId == 301);
+    assert(transmissions.back().id != transmissions.front().id);
+    harness.runOnce(); // Still in the air: no second copy.
+    assert(transmissions.size() == 2);
+    completeRadio();
+    fakeMillis += RETRY_MS[0];
+    harness.runOnce(); // The second wait is longer than the first.
+    assert(transmissions.size() == 2);
+    fakeMillis += RETRY_MS[1] - RETRY_MS[0];
+    harness.runOnce();
+    assert(transmissions.size() == 3);
+    completeRadio();
+    receive(incoming(RECEIPT, state.epoch, state.out[0].sequence, 301));
+    assert(pendingCount() == 0 && confirmed.back() == 301 && attempts == 0);
+    fakeMillis += RETRY_MS[5];
+    harness.runOnce();
+    assert(transmissions.size() == 3);
+
+    // A reply queued from inside a delivery must run next, not wait for the next radio event.
+    restart(false);
+    replyOnDelivery = 303;
+    assert(harness.handleReceived(incoming(DATA, 4242, 1, 500, "where are you")) == ProcessMessage::STOP);
+    assert(harness.runOnce() == 1 && delivered.size() == 1 && pendingCount() == 1);
+    assert(transmissions.size() == 1 && frameOf(transmissions.back()).kind == RECEIPT);
+    assert(harness.runOnce() == INT32_MAX); // The reply is in the air; radio completion wakes the thread.
+    assert(transmissions.size() == 2 && frameOf(transmissions.back()).originalId == 303);
+
+    // Pending text after a reboot goes out without waiting for the peer to speak first.
+    restart(false);
+    assert(submit(message(302, "after reboot")));
+    harness.runOnce();
+    restart(true);
+    assert(pendingCount() == 1 && transmissions.empty());
+    fakeMillis = RETRY_MS[0];
+    harness.runOnce();
+    assert(transmissions.size() == 1 && frameOf(transmissions.back()).originalId == 302);
+}
+
+void testForeignStorageRecovery()
+{
+    using namespace DeliveryQueue;
+    restart(false);
+    assert(submit(message(401, "old identity")));
+    harness.runOnce();
+    const auto oldEpoch = state.epoch;
+    restart(true);
+    // The radio was reset and generated a new key: the old files can no longer be used.
+    state = State{};
+    generation = 0;
+    activeSlot = -1;
+    memset(owner.public_key.bytes, 0x3c, 32);
+    assert(restore());
+    assert(state.outCount == 0 && state.epoch && state.epoch != oldEpoch && !memcmp(state.key, owner.public_key.bytes, 32));
+    bool trimmed = false;
+    assert(decodeState(readSlot(activeSlot), trimmed) && !trimmed);
+    assert(!fakeFS.files.count(paths[1 - activeSlot]));
+
+    // More sender epochs than the table holds must not block new messages.
+    restart(false);
+    for (uint32_t i = 1; i <= SEEN_CAP + 1; ++i)
+        receive(incoming(DATA, 5000 + i, 1, 6000 + i));
+    assert(state.seenCount == SEEN_CAP && state.seen[SEEN_CAP - 1].epoch == 5000 + SEEN_CAP + 1);
+    assert(delivered.size() == SEEN_CAP + 1 && delivered.back().id == 6000 + SEEN_CAP + 1);
+}
+
 int main()
 {
     restart(false);
@@ -552,6 +640,8 @@ int main()
     testQuickHeartQueue();
     testPhoneReconnectReplay();
     testLegacyInboxMigration();
+    testTimerRetry();
+    testForeignStorageRecovery();
     puts("actual DeliveryQueueModule: FIFO, event retry, receipt, durable dedupe/reboot/delete, storage failure, verified "
          "repair: OK");
 }

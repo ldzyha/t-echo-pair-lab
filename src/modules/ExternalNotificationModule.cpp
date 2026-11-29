@@ -21,6 +21,9 @@
 #include "buzz/buzz.h"
 #include "configuration.h"
 #include "main.h"
+#if defined(TTGO_T_ECHO_PLUS)
+#include "input/PairHaptics.h"
+#endif
 #include "mesh/generated/meshtastic/rtttl.pb.h"
 #include <Arduino.h>
 
@@ -422,6 +425,15 @@ ProcessMessage ExternalNotificationModule::handleReceived(const meshtastic_MeshP
 
             if (vibraShouldAlert) {
                 LOG_INFO("externalNotificationModule - Vibra alert");
+#if defined(TTGO_T_ECHO_PLUS) && defined(HAS_DRV2605)
+                // Load an explicit pattern; otherwise the motor repeats whatever effect ran last.
+                if (p.payload.size >= 3 && !memcmp(p.payload.bytes, "SOS", 3)) {
+                    PairHaptics::load(PairHaptics::SOS);
+                    nagCycleCutoff = millis() + PairHaptics::SOS_NAG_MS;
+                } else {
+                    PairHaptics::load(PairHaptics::MESSAGE);
+                }
+#endif
                 setExternalState(1, true);
             }
 

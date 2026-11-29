@@ -10,6 +10,8 @@
 #include "main.h"
 #if defined(TTGO_T_ECHO_PLUS)
 #include "graphics/draw/MessageRenderer.h"
+#include "graphics/draw/PeerRenderer.h"
+#include "mesh/DeliveryQueue.h"
 #include "mesh/PeerStatus.h"
 #endif
 #if defined(TTGO_T_ECHO_PLUS) && !MESHTASTIC_EXCLUDE_ENVIRONMENTAL_SENSOR
@@ -349,6 +351,33 @@ void drawDigitalClockFrame(OLEDDisplay *display, OLEDDisplayUiState *state, int1
         snprintf(conditions, sizeof(conditions), "No valid sample");
     display->drawString(x + display->getWidth() / 2, y + display->getHeight() - 37, conditions);
 
+#elif defined(TTGO_T_ECHO_PLUS)
+    // Without sensors the home screen answers the two questions that matter: where and how fresh.
+    char summary[48], detail[20];
+    const auto place = PeerRenderer::peerPlace();
+    const char *peerName = peer && peer->has_user ? peer->user.short_name : "?";
+    display->setTextAlignment(TEXT_ALIGN_CENTER);
+    display->setFont(FONT_MEDIUM);
+    if (place.known) {
+        PeerRenderer::formatDistance(detail, sizeof(detail), place);
+        snprintf(summary, sizeof(summary), "%s %s", peerName, detail);
+    } else {
+        snprintf(summary, sizeof(summary), "%s", peerName);
+    }
+    display->drawString(x + display->getWidth() / 2, y + 45, summary);
+    if (place.known) {
+        PeerRenderer::formatAge(detail, sizeof(detail), place.reportAge);
+        snprintf(summary, sizeof(summary), u8"%s · %s", PeerRenderer::compassName(place.bearing), detail);
+    } else {
+        snprintf(summary, sizeof(summary), u8"місце невідоме");
+    }
+    display->drawString(x + display->getWidth() / 2, y + display->getHeight() - 68, summary);
+    display->setFont(FONT_SMALL);
+    if (DeliveryQueue::pendingCount())
+        snprintf(summary, sizeof(summary), u8"У черзі: %u", (unsigned)DeliveryQueue::pendingCount());
+    else
+        snprintf(summary, sizeof(summary), u8"2 кліки — Морзе");
+    display->drawString(x + display->getWidth() / 2, y + display->getHeight() - 37, summary);
 #endif
     graphics::drawCommonFooter(display, x, y);
 }

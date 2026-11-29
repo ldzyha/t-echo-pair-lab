@@ -11,6 +11,7 @@
 #include "NodeDB.h"
 #if defined(TTGO_T_ECHO_PLUS)
 #include "DeliveryQueue.h"
+#include "PairLocation.h"
 #include "PeerStatus.h"
 #include "modules/TextMessageModule.h"
 #if !MESHTASTIC_EXCLUDE_EXTERNALNOTIFICATION
@@ -512,6 +513,8 @@ void deliverToClient(const meshtastic_MeshPacket &text)
     if (live) {
         nodeDB->updateFrom(text);
         PeerStatus::recordReceived(text);
+        if (!alreadyStored)
+            PairLocation::onPeerText(text.from, text.decoded.payload.bytes, text.decoded.payload.size);
     }
     // A persisted inbox replay must not create a new RX event or overwrite
     // last_heard. The stable original ID lets the phone correlate the message.

@@ -25,33 +25,39 @@ static void unavailable()
 #endif
 }
 
-void send(unsigned clicks)
+bool sendText(const char *text)
 {
     if (!nodeDB || !router || !service) {
         unavailable();
-        return;
+        return false;
     }
     const auto self = nodeDB->getNodeNum();
     const auto target = targetFor(self, PeerStatus::NODE_A, PeerStatus::NODE_B);
     const auto *peer = target ? nodeDB->getMeshNode(target) : nullptr;
     if (!peer || peer->is_ignored || !peer->has_user) {
         unavailable();
-        return;
+        return false;
     }
     auto *packet = router->allocForSending();
     if (!packet)
-        return;
-    if (!prepare(*packet, self, target, peer->user.public_key.bytes, peer->user.public_key.size, clicks)) {
+        return false;
+    if (!prepareText(*packet, self, target, peer->user.public_key.bytes, peer->user.public_key.size, text)) {
         packetPool.release(packet);
         unavailable();
-        return;
+        return false;
     }
 #if HAS_SCREEN
     messageStore.addFromPacket(*packet);
 #endif
     service->sendToPhone(packetPool.allocCopy(*packet));
-    LOG_INFO("Quick heart requested id=%08x clicks=%u", packet->id, clicks);
+    LOG_INFO("Quick text requested id=%08x bytes=%u", packet->id, (unsigned)packet->decoded.payload.size);
     service->sendToMesh(packet, RX_SRC_LOCAL, false);
+    return true;
+}
+
+void send(unsigned clicks)
+{
+    sendText(textFor(clicks));
 }
 } // namespace QuickHeart
 #endif

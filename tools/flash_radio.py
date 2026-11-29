@@ -3,12 +3,13 @@
 
 import argparse
 import hashlib
+import importlib.util
 import io
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
+import sys
 import time
 import zipfile
 import serial
@@ -117,9 +118,11 @@ def main():
         package_bytes = validated_package(package)
     except (OSError, ValueError) as error:
         p.error(str(error))
-    utility = shutil.which("adafruit-nrfutil")
-    if not utility:
+    # Run the module with this interpreter: Windows Application Control can block the pip-made
+    # adafruit-nrfutil launcher, and this also guarantees the pinned version from the venv.
+    if importlib.util.find_spec("nordicsemi") is None:
         p.error("Activate the virtual environment containing adafruit-nrfutil.")
+    utility = [sys.executable, "-m", "nordicsemi"]
     device = next(
         (
             v
@@ -145,7 +148,7 @@ def main():
     snapshot.write_bytes(package_bytes)
     digest = hashlib.sha256(package_bytes).hexdigest()
     serial.Serial.flush = bounded_flush
-    with (output / "serial.log").open("w") as log:
+    with (output / "serial.log").open("w", encoding="utf-8", errors="replace") as log:
         radio = SerialInterface(args.port, debugOut=log, timeout=40)
         try:
             if radio.localNode.nodeNum != expected:
@@ -157,7 +160,7 @@ def main():
                 raise RuntimeError(
                     "This helper requires a physically identified T_ECHO_PLUS. Nothing flashed."
                 )
-            (output / "before.yaml").write_text(export_config(radio))
+            (output / "before.yaml").write_text(export_config(radio), encoding="utf-8")
             radio.localNode.enterDFUMode()
             time.sleep(2)
         finally:
@@ -192,8 +195,7 @@ def main():
         raise RuntimeError(
             "Bootloader not visible. Share the new USB device with ChromeOS Linux; see docs/BUILD-FLASH.md."
         )
-    command = [
-        utility,
+    command = utility + [
         "dfu",
         "serial",
         "--package",
